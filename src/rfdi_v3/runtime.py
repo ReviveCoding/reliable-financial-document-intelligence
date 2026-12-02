@@ -264,7 +264,8 @@ class Worker:
             job, document = item["job"], item["document"]
             fault = job.get("fault_once") if not job.get("fault_consumed") else None
             try:
-                content = Path(document["object_path"]).read_bytes()
+                with Path(document["object_path"]).open("rb") as source:
+                    content = source.read(32) if document["route"] == "donut" else source.read()
                 if document["media_type"].startswith("image") and len(content) < 32:
                     raise ValueError("malformed image")
                 if fault == "inference_timeout":
