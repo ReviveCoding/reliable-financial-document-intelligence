@@ -35,7 +35,11 @@ def main() -> None:
         target = ROOT / path
         assert target.exists(), target
         if "sha256" in record:
-            assert hashlib.sha256(target.read_bytes()).hexdigest() == record["sha256"], target
+            digest = hashlib.sha256()
+            with target.open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            assert digest.hexdigest() == record["sha256"], target
 
     frozen = json.loads((ROOT / "configs/v2/frozen.json").read_text())
     locked_hashes = frozen["locked_inputs"]
