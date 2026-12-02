@@ -71,7 +71,11 @@ def extract_line_items(parsed: Any) -> list[LineItem]:
 
 
 def intersection_counts(a: LineItem, b: LineItem) -> tuple[int, float]:
-    left=collections.Counter(a.fields); right=collections.Counter(b.fields); shared=left & right
+    return _intersection_counts(collections.Counter(a.fields), collections.Counter(b.fields))
+
+
+def _intersection_counts(left: collections.Counter, right: collections.Counter) -> tuple[int, float]:
+    shared = left & right
     count=sum(shared.values()); weighted=sum(matching_weight(path)*n for (path,_),n in shared.items())
     return count, weighted
 
@@ -172,13 +176,15 @@ def family_error_breakdown(gt: list[LineItem], pred: list[LineItem], pairs: list
 
 def evaluate_document(truth: Any, prediction: Any, document_id: str = "") -> dict[str, Any]:
     gt=extract_line_items(truth); pred=extract_line_items(prediction)
-    matrix=[[intersection_counts(g,p)[1] for p in pred] for g in gt]
+    gold_counts = [collections.Counter(row.fields) for row in gt]
+    prediction_counts = [collections.Counter(row.fields) for row in pred]
+    matrix = [[_intersection_counts(g, p)[1] for p in prediction_counts] for g in gold_counts]
     assigned=maximum_weight_assignment(matrix)
     pairs=[(g,p) for g,p in assigned if matrix[g][p]>=MIN_WEIGHT]
     strict_pairs=[(i,i) for i in range(min(len(gt),len(pred)))]
     e0=prf(*path_occurrence_counts(gt,pred))
     e1=prf(*aligned_field_counts(gt,pred,strict_pairs))
-    matched=len(pairs); row_prf=prf(matched,len(pred),len(gt)); exact=sum(collections.Counter(gt[g].fields)==collections.Counter(pred[p].fields) for g,p in pairs)
+    matched=len(pairs); row_prf=prf(matched,len(pred),len(gt)); exact=sum(gold_counts[g] == prediction_counts[p] for g,p in pairs)
     field_prf=prf(*aligned_field_counts(gt,pred,pairs,matched_only=True))
     families={}
     for family in ("item_name","item_price","quantity","unit_price"):
@@ -206,7 +212,7 @@ def evaluate_document(truth: Any, prediction: Any, document_id: str = "") -> dic
         "missing_item_price_count":price_missing,"spurious_item_price_count":price_spurious,"incorrect_item_price_count":price_incorrect+association_errors,
         "unmatched_gt_rows":unmatched_gt,"spurious_predicted_rows":spurious_pred,
         "strict_matching_weight":strict_weight,"optimal_matching_weight":optimal_weight,
-        "matches":[{"gt_index":g,"predicted_index":p,"weight":matrix[g][p],"exact":collections.Counter(gt[g].fields)==collections.Counter(pred[p].fields)} for g,p in pairs],
+        "matches":[{"gt_index":g,"predicted_index":p,"weight":matrix[g][p],"exact":gold_counts[g] == prediction_counts[p]} for g,p in pairs],
         "gt_items":[asdict(row) for row in gt],"predicted_items":[asdict(row) for row in pred]
     }
 
