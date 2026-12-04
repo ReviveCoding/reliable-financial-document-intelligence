@@ -42,14 +42,8 @@ jobs:
       - name: Verify V2 evidence
         run: python scripts/verify_v2_committed_evidence.py
 
-      - name: Verify V3 evidence and immutable V2 lineage
-        run: python scripts/v3/verify_evidence.py
-
-      - name: Verify V3.1 evidence and frozen scientific lineage
-        run: python scripts/v3_1/verify_evidence.py
-
-      - name: Verify V3.2 evidence, protocol, leakage controls, and frozen lineage
-        run: python scripts/v3_2/verify_evidence.py
+      - name: Verify V3 through V3.2 evidence and frozen scientific lineage
+        run: python scripts/verify_release_lineage.py
 
       - name: Regenerate publication visualizations
         run: |
