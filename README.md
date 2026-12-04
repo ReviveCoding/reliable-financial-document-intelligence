@@ -66,6 +66,9 @@ The deterministic checks use Python 3.10 and do not require a GPU:
 
 Full-data V2 verification requires access to its authorized CORD and FUNSD inputs. The [V3 reproducibility guide](reports/v3/REPRODUCIBILITY.md) documents the local Docker/GPU setup. Frozen final experiments should not be rerun for model selection.
 
+
+For new V3.1 development robustness inputs, run `python scripts/prepare_robustness.py --input INPUT.jsonl --runtime-dir IMAGES --output MANIFEST.json`. The generated manifest is compatible with the existing Donut and Paddle evaluation commands. The archived V3.1 script remains available for exact release verification.
+
 ## Reports and project layout
 
 - [V2 model comparison and locked evaluation](reports/v2/FINAL_TECHNICAL_REPORT.md)
