@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
-from rfdi_v3.runtime import RuntimeStore, Worker, decode_content
+from rfdi_v3.runtime import IdempotencyConflict, RuntimeStore, Worker, decode_content
 
 
 RUNTIME_ROOT = Path(os.environ.get("RFDI_V3_SERVICE_ROOT", "/home/bjw-0/.local/share/rfdi-runtime/v3-service"))
@@ -71,7 +71,10 @@ def create_document(request: DocumentRequest) -> dict[str, Any]:
         content = decode_content(request.content_b64)
     except Exception as error:
         raise HTTPException(422, f"invalid base64: {error}") from error
-    document_id, created = store.ingest(content=content, idempotency_key=request.idempotency_key, media_type=request.media_type, route=request.route, fault_once=request.fault_once)
+    try:
+        document_id, created = store.ingest(content=content, idempotency_key=request.idempotency_key, media_type=request.media_type, route=request.route, fault_once=request.fault_once)
+    except IdempotencyConflict as error:
+        raise HTTPException(409, str(error)) from error
     return {"document_id": document_id, "created": created}
 
 

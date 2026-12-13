@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
 import os
 import re
 import sqlite3
@@ -23,8 +24,19 @@ def utcnow() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+class IdempotencyConflict(ValueError):
+    """A prior document or request is bound to a different input."""
+
+
+class LeaseLost(RuntimeError):
+    """A late worker may no longer modify the document."""
+
+
 class RuntimeStore:
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, lease_seconds: float = 120.0) -> None:
+        if not math.isfinite(lease_seconds) or lease_seconds <= 0:
+            raise ValueError("lease_seconds must be finite and positive")
+        self.lease_seconds = lease_seconds
         self.root = root
         self.objects = root / "objects"
         self.objects.mkdir(parents=True, exist_ok=True)
@@ -55,6 +67,9 @@ class RuntimeStore:
                   media_type TEXT NOT NULL, route TEXT NOT NULL, state TEXT NOT NULL,
                   created_at TEXT NOT NULL, updated_at TEXT NOT NULL, finalized_count INTEGER NOT NULL DEFAULT 0
                 );
+                CREATE TABLE IF NOT EXISTS request_keys (
+                  key TEXT PRIMARY KEY, document_id TEXT NOT NULL REFERENCES documents(id)
+                );
                 CREATE TABLE IF NOT EXISTS jobs (
                   id INTEGER PRIMARY KEY AUTOINCREMENT, document_id TEXT NOT NULL,
                   state TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
@@ -84,42 +99,89 @@ class RuntimeStore:
                 """
             )
 
+            # Migrate in place, including work abandoned by a pre-lease worker.
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("INSERT OR IGNORE INTO request_keys SELECT idempotency_key, id FROM documents")
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}
+            if "claim_token" not in columns:
+                db.execute("ALTER TABLE jobs ADD COLUMN claim_token TEXT")
+            if "lease_until" not in columns:
+                db.execute("ALTER TABLE jobs ADD COLUMN lease_until REAL")
+            self._requeue_expired(db)
+
+    @staticmethod
+    def _requeue_expired(db: sqlite3.Connection) -> None:
+        now = time.time()
+        db.execute("""
+            UPDATE jobs SET state='PENDING', claim_token=NULL, lease_until=NULL,
+                available_at=?, queue_entered=?, claimed_at=NULL, error='claim expired'
+            WHERE state='RUNNING' AND (lease_until IS NULL OR lease_until<=?)
+        """, (now, time.perf_counter(), now))
+
+    @staticmethod
+    def _require_claim(db: sqlite3.Connection, job_id: int, document_id: str, token: str) -> int:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("""
+            SELECT attempts FROM jobs WHERE id=? AND document_id=? AND state='RUNNING'
+            AND claim_token=? AND lease_until>?
+        """, (job_id, document_id, token, time.time())).fetchone()
+        if row is None:
+            raise LeaseLost("expired or superseded job claim")
+        return int(row["attempts"])
+
     def ingest(self, *, content: bytes, idempotency_key: str, media_type: str, route: str, fault_once: str | None) -> tuple[str, bool]:
         digest = hashlib.sha256(content).hexdigest()
         document_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"rfdi-v3:{digest}"))
         suffix = ".pdf" if "pdf" in media_type else ".png" if "image" in media_type else ".txt"
         path = self.objects / f"{digest}{suffix}"
         with self.lock, self.connect() as db:
-            prior = db.execute("SELECT id FROM documents WHERE idempotency_key=? OR content_sha256=?", (idempotency_key, digest)).fetchone()
+            db.execute("BEGIN IMMEDIATE")
+            prior = db.execute("""
+                SELECT d.* FROM request_keys k JOIN documents d ON k.document_id=d.id
+                WHERE k.key=?
+            """, (idempotency_key,)).fetchone()
+            if prior is None:
+                prior = db.execute("SELECT * FROM documents WHERE content_sha256=?", (digest,)).fetchone()
             if prior:
+                if (prior["content_sha256"], prior["route"], prior["media_type"]) != (digest, route, media_type):
+                    raise IdempotencyConflict("document content or processing options conflict with an existing request")
+                db.execute("INSERT OR IGNORE INTO request_keys VALUES (?,?)", (idempotency_key, prior["id"]))
                 return str(prior["id"]), False
             path.write_bytes(content)
             now = utcnow()
             db.execute("INSERT INTO documents VALUES (?,?,?,?,?,?,?,?,?,0)", (document_id, idempotency_key, digest, str(path), media_type, route, "RECEIVED", now, now))
+            db.execute("INSERT INTO request_keys VALUES (?,?)", (idempotency_key, document_id))
             db.execute("INSERT INTO jobs(document_id,state,available_at,fault_once,queue_entered) VALUES (?,?,?,?,?)", (document_id, "PENDING", time.time(), fault_once, time.perf_counter()))
             db.execute("INSERT INTO events(document_id,event_type,detail_json,created_at) VALUES (?,?,?,?)", (document_id, "INGESTED", json.dumps({"route": route}), now))
         return document_id, True
 
     def claim(self) -> dict[str, Any] | None:
         with self.lock, self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._requeue_expired(db)
             row = db.execute("SELECT * FROM jobs WHERE state='PENDING' AND available_at<=? ORDER BY id LIMIT 1", (time.time(),)).fetchone()
             if not row:
                 return None
             claimed_at = time.perf_counter()
-            changed = db.execute("UPDATE jobs SET state='RUNNING', attempts=attempts+1, claimed_at=? WHERE id=? AND state='PENDING'", (claimed_at, row["id"])).rowcount
+            token = uuid.uuid4().hex
+            until = time.time() + self.lease_seconds
+            changed = db.execute("""
+                UPDATE jobs SET state='RUNNING', attempts=attempts+1, claimed_at=?,
+                    claim_token=?, lease_until=? WHERE id=? AND state='PENDING'
+            """, (claimed_at, token, until, row["id"])).rowcount
             if not changed:
                 return None
             document = db.execute("SELECT * FROM documents WHERE id=?", (row["document_id"],)).fetchone()
             if document["state"] not in TERMINAL:
                 db.execute("UPDATE documents SET state='VALIDATED',updated_at=? WHERE id=?", (utcnow(), row["document_id"]))
             job = dict(row)
-            job["claimed_at"] = claimed_at
+            job.update(claimed_at=claimed_at, state="RUNNING", claim_token=token, lease_until=until)
             job["attempts"] = int(job["attempts"]) + 1
             return {"job": job, "document": dict(document)}
 
-    def retry(self, job_id: int, document_id: str, error: str, consume_fault: bool = True) -> None:
+    def retry(self, job_id: int, document_id: str, error: str, *, claim_token: str, consume_fault: bool = True) -> None:
         with self.lock, self.connect() as db:
-            attempts = int(db.execute("SELECT attempts FROM jobs WHERE id=?", (job_id,)).fetchone()[0])
+            attempts = self._require_claim(db, job_id, document_id, claim_token)
             if attempts >= 3:
                 db.execute("UPDATE jobs SET state='DEAD',error=?,fault_consumed=1 WHERE id=?", (error, job_id))
                 db.execute("UPDATE documents SET state='PERMANENT_FAILURE',updated_at=? WHERE id=?", (utcnow(), document_id))
@@ -137,6 +199,7 @@ class RuntimeStore:
         document_id = job["document"]["id"]
         queue_wait_ms = max(0.0, (job["job"]["claimed_at"] - job["job"]["queue_entered"]) * 1000)
         with self.lock, self.connect() as db:
+            self._require_claim(db, job["job"]["id"], document_id, job["job"]["claim_token"])
             existing = db.execute("SELECT id FROM predictions WHERE document_id=? AND model_version=?", (document_id, model_version(job["document"]["route"]))).fetchone()
             if not existing:
                 db.execute(
@@ -175,6 +238,8 @@ class RuntimeStore:
 
     def replay(self, document_id: str) -> None:
         with self.lock, self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._requeue_expired(db)
             pending = db.execute("SELECT 1 FROM jobs WHERE document_id=? AND state IN ('PENDING','RUNNING')", (document_id,)).fetchone()
             if not pending:
                 db.execute("INSERT INTO jobs(document_id,state,available_at,queue_entered) VALUES (?,?,?,?)", (document_id, "PENDING", time.time(), time.perf_counter()))
@@ -277,10 +342,14 @@ class Worker:
                 if fault == "crash_after_extraction":
                     raise RuntimeError("controlled crash after extraction")
                 self.store.commit_prediction(item, raw, normalized, confidence, inference_ms)
-            except ValueError as error:
-                self.store.retry(job["id"], document["id"], str(error), consume_fault=True)
+            except LeaseLost:
+                continue
             except Exception as error:
-                self.store.retry(job["id"], document["id"], f"{type(error).__name__}: {error}", consume_fault=True)
+                try:
+                    self.store.retry(job["id"], document["id"], f"{type(error).__name__}: {error}",
+                                     claim_token=job["claim_token"], consume_fault=True)
+                except LeaseLost:
+                    continue
 
 
 def decode_content(content_b64: str) -> bytes:
