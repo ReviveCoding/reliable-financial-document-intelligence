@@ -10,10 +10,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
-from rfdi_v3.runtime import RuntimeStore, Worker, decode_content
+from rfdi_v3.runtime import RuntimeStore, Worker, decode_content, service_root
 
 
-RUNTIME_ROOT = Path(os.environ.get("RFDI_V3_SERVICE_ROOT", "/home/bjw-0/.local/share/rfdi-runtime/v3-service"))
+RUNTIME_ROOT = service_root()
 store = RuntimeStore(RUNTIME_ROOT)
 worker = Worker(store)
 

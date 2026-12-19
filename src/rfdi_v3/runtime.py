@@ -19,6 +19,14 @@ from typing import Any, Iterator
 TERMINAL = {"AUTO_ACCEPTED", "REVIEW_REQUIRED", "QUARANTINED", "REVIEWED", "FINALIZED", "PERMANENT_FAILURE"}
 
 
+def service_root() -> Path:
+    """Resolve one durable queue location for the API and the standalone worker."""
+    configured = os.environ.get("RFDI_V3_SERVICE_ROOT")
+    if configured:
+        return Path(configured).expanduser()
+    return Path.home() / ".local" / "share" / "rfdi-runtime" / "v3-service"
+
+
 def utcnow() -> str:
     return datetime.now(timezone.utc).isoformat()
 

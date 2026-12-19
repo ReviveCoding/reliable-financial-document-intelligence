@@ -54,7 +54,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="rfdi-lineage-") as directory:
         view = Path(directory)
         subprocess.run(["git", "init", "--quiet", "--bare", str(view)], check=True)
-        (view / "objects/info/alternates").write_text(objects + "\n", encoding="utf-8")
+        # Git reads each entry as a literal path, including any carriage return.
+        (view / "objects/info/alternates").write_bytes((objects + "\n").encode("utf-8"))
         env = dict(os.environ, GIT_DIR=str(view), GIT_WORK_TREE=str(ROOT))
         for version, revisions in REVISIONS.items():
             for field, original, surviving, expected in revisions:

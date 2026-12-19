@@ -15,7 +15,7 @@ from sklearn.metrics import average_precision_score, roc_auc_score
 from scripts.v3_2.train_risk_model import aurc, matrix, score_selected
 
 ROOT = Path(__file__).resolve().parents[2]
-RUNTIME_IMAGES = Path("/home/bjw-0/.local/share/rfdi-runtime/v3_1/robustness/images")
+RUNTIME_IMAGES = Path.home() / ".local/share/rfdi-runtime/v3_1/robustness/images"
 
 
 def rows(path: Path) -> list[dict[str, str]]:
@@ -128,7 +128,10 @@ def image_features(path: Path) -> dict[str, float]:
     }
 
 
-def robustness(development: list[dict[str, str]], bundle: dict[str, Any], output: Path) -> None:
+def robustness(
+    development: list[dict[str, str]], bundle: dict[str, Any], output: Path,
+    runtime_images: Path = RUNTIME_IMAGES,
+) -> None:
     source = {row["document_id"]: row for row in development}
     donut = json.loads((ROOT / "artifacts/v3_1/robustness/donut_results.json").read_text())["results"]
     result: list[dict[str, Any]] = []
@@ -136,7 +139,7 @@ def robustness(development: list[dict[str, str]], bundle: dict[str, Any], output
         document_id = observation["document_id"]
         name = f"{document_id}__{observation['corruption']}__{observation['severity']}.png"
         modified = dict(source[document_id])
-        modified.update({key: str(value) for key, value in image_features(RUNTIME_IMAGES / name).items()})
+        modified.update({key: str(value) for key, value in image_features(runtime_images / name).items()})
         risk = float(score_selected(bundle, matrix([modified], bundle["features"]), [modified])[0])
         result.append({
             "document_id": document_id, "corruption": observation["corruption"], "severity": observation["severity"],
@@ -179,11 +182,13 @@ def main() -> None:
     parser.add_argument("--line-items", type=Path, required=True)
     parser.add_argument("--model", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--runtime-images", type=Path, default=RUNTIME_IMAGES,
+                        help="Directory of the original V3.1 development corruption images")
     args = parser.parse_args()
     development, test, line = rows(args.development), rows(args.test), rows(args.line_items)
     bundle = joblib.load(args.model)
     slices(test, line, args.output_dir / "line_item_slicing")
-    robustness(development, bundle, args.output_dir / "robustness")
+    robustness(development, bundle, args.output_dir / "robustness", args.runtime_images)
     print(json.dumps({"line_item_slice_rows": 27, "robustness_cases": 130, "gpu_rerun": False, "source": "reused v3.1 frozen development corruption evidence"}, sort_keys=True))
 
 
