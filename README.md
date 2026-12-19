@@ -17,7 +17,7 @@ The project uses public and synthetic data. It has been tested locally, not depl
 
 The local Docker Compose setup includes FastAPI, a worker, a reviewer interface, PostgreSQL, MinIO, Redis, and MLflow. The application queue uses durable SQLite state; Redis was tested separately for persistence and is **not** the active queue transport.
 
-See [architecture](docs/ARCHITECTURE.md), [runbook](docs/RUNBOOK.md), and [V3 runtime evaluation](reports/v3/INFRASTRUCTURE_AND_RUNTIME.md).
+See [architecture](docs/ARCHITECTURE.md), [evaluation and recovery guide](docs/EVALUATION.md), and [V3 runtime evaluation](reports/v3/INFRASTRUCTURE_AND_RUNTIME.md).
 
 ## Measured results
 
