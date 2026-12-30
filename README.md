@@ -5,7 +5,9 @@
 
 R-FDI extracts financial fields, checks monetary consistency and routes uncertain results to a reviewer through a local Python API and worker.
 
-On the locked CORD receipt test, Donut matched the total exactly in 98.95% of cases versus 46.32% for PP-OCRv5 plus rules. A separate retrospective evaluation measured exact reconstruction of entire line-item rows at 60.23%. [Receipt results](artifacts/v2/tables/model_comparison.csv) · [Row evaluation](reports/v3_2/FINAL_REPORT.md)
+On 95 locked CORD receipts with an evaluable total, Donut matched 94 totals exactly (98.95%) versus 44 (46.32%) for PP-OCRv5 plus rules. The gain was 52.63 percentage points (paired 95% interval 43.16 to 62.11). [Receipt totals](artifacts/v2/release/decision.json)
+
+A separate retrospective evaluation measured exact reconstruction of entire line-item rows at 60.23%. [Row evaluation](reports/v3_2/FINAL_REPORT.md)
 
 The project uses public and synthetic data. It has been tested locally, not deployed to a bank or used for live financial decisions.
 
