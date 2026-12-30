@@ -3,7 +3,9 @@
 [![CI](https://github.com/ReviveCoding/reliable-financial-document-intelligence/actions/workflows/ci.yml/badge.svg)](https://github.com/ReviveCoding/reliable-financial-document-intelligence/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/ReviveCoding/reliable-financial-document-intelligence?display_name=tag)](https://github.com/ReviveCoding/reliable-financial-document-intelligence/releases/latest)
 
-R-FDI is a Python research system for extracting information from financial documents, checking monetary consistency, and routing uncertain results for review. It connects document models with deterministic validation, a local API/worker workflow, a reviewer interface, and reproducible evaluation.
+R-FDI extracts financial fields, checks monetary consistency and routes uncertain results to a reviewer through a local Python API and worker.
+
+On the locked CORD receipt test, Donut matched the total exactly in 98.95% of cases versus 46.32% for PP-OCRv5 plus rules. A separate retrospective evaluation measured exact reconstruction of entire line-item rows at 60.23%. [Receipt results](artifacts/v2/tables/model_comparison.csv) · [Row evaluation](reports/v3_2/FINAL_REPORT.md)
 
 The project uses public and synthetic data. It has been tested locally, not deployed to a bank or used for live financial decisions.
 
